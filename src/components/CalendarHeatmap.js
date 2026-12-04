@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { getDateStr } from '../utils/constants';
 
+/** @param {{ habits: import('../types').Habit[], theme: import('../types').Theme }} props */
 export default function CalendarHeatmap({ habits, theme }) {
   // Generăm ultimele 28 de zile (4 săptămâni)
   const days = [];
@@ -18,6 +19,7 @@ export default function CalendarHeatmap({ habits, theme }) {
     days.push({ dateStr, count });
   }
 
+  /** @param {number} count */
   const getCellColor = (count) => {
     if (count === 0) return theme.border;
     if (count === 1) return '#2B7A78';

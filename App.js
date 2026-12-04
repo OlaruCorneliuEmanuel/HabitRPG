@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet, Text, View, TouchableOpacity, ScrollView,
-  TextInput, Modal, SafeAreaView, StatusBar, Alert
+  TextInput, Modal, StatusBar, Alert
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,159 +13,134 @@ import { STORAGE_KEY, WEEKDAYS, COLORS, ICONS, getDateStr } from './src/utils/co
 import { calculateStreaks, calculateYesterdayDamage } from './src/utils/streakHelper';
 import RPGHeader from './src/components/RPGHeader';
 import CalendarHeatmap from './src/components/CalendarHeatmap';
+import { AvatarShop, CharacterPanel } from './src/components/CharacterPanels';
+import { DEFAULT_PLAYER, GOLD_PER_HABIT, applyHabitReward, buyAvatar, equipAvatar } from './src/utils/character';
+import { createDemoHabits } from './src/utils/demoHabits';
+
+/** @typedef {import('./src/types').Habit} Habit */
+/** @typedef {import('./src/types').Player} Player */
+
+/** @type {{ player: Player, habits: Habit[], darkMode: boolean }} */
+const INITIAL_DATA = { player: DEFAULT_PLAYER, habits: [], darkMode: true };
+
+const TABS = /** @type {const} */ ([
+  { name: 'Today', icon: 'today' },
+  { name: 'Habits', icon: 'list' },
+  { name: 'Stats', icon: 'stats-chart' },
+  { name: 'Shop', icon: 'storefront' },
+  { name: 'Character', icon: 'person' },
+]);
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('Today');
-  const [darkMode, setDarkMode] = useState(true);
-
-  const [player, setPlayer] = useState({ hp: 90, maxHp: 100, xp: 60, level: 2 });
-  const [habits, setHabits] = useState([]);
+  const { tab } = useLocalSearchParams();
+  const activeTab = TABS.find(item => item.name.toLowerCase() === tab)?.name ?? 'Today';
+  const [data, setData] = useState(INITIAL_DATA);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  const saveQueue = useRef(Promise.resolve());
+  const { player, habits, darkMode } = data;
 
   const [modalVisible, setModalVisible] = useState(false);
-  const [selectedHabit, setSelectedHabit] = useState(null);
+  const [selectedHabit, setSelectedHabit] = useState(/** @type {Habit | null} */ (null));
 
-  const [editingId, setEditingId] = useState(null);
+  const [editingId, setEditingId] = useState(/** @type {string | null} */ (null));
   const [name, setName] = useState('');
-  const [icon, setIcon] = useState(ICONS[0]);
+  const [icon, setIcon] = useState(/** @type {Habit['icon']} */ (ICONS[0]));
   const [color, setColor] = useState(COLORS[0]);
-  const [frequency, setFrequency] = useState('everyday');
+  const [frequency, setFrequency] = useState(/** @type {Habit['frequency']} */ ('everyday'));
   const [selectedDays, setSelectedDays] = useState([1, 3, 5]);
 
   const todayStr = getDateStr();
   const todayDayIndex = new Date().getDay();
 
-  useEffect(() => { loadData(); }, []);
-  useEffect(() => { saveData(); }, [habits, player, darkMode]);
+  useEffect(() => {
+    let active = true;
 
-  const loadData = async () => {
-    try {
-      const saved = await AsyncStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setHabits(parsed.habits || []);
-        setPlayer(parsed.player || { hp: 90, maxHp: 100, xp: 60, level: 2 });
-        setDarkMode(parsed.darkMode ?? true);
-      } else {
-        // Date demo cu istoric bogat pe ultimele 2 săptămâni ca să arate bine Heatmap-ul
-        const demoHabits = [
-          {
-            id: '1',
-            name: '30m Coding / React Native',
-            icon: 'code-slash',
-            color: '#4ECDC4',
-            frequency: 'everyday',
-            selectedDays: [0, 1, 2, 3, 4, 5, 6],
-            completedDates: [
-              getDateStr(new Date(Date.now() - 86400000 * 10)),
-              getDateStr(new Date(Date.now() - 86400000 * 9)),
-              getDateStr(new Date(Date.now() - 86400000 * 6)),
-              getDateStr(new Date(Date.now() - 86400000 * 5)),
-              getDateStr(new Date(Date.now() - 86400000 * 3)),
-              getDateStr(new Date(Date.now() - 86400000 * 2)),
-              getDateStr(new Date(Date.now() - 86400000 * 1)),
-            ],
-            bestStreak: 4
-          },
-          {
-            id: '2',
-            name: 'Antrenament Forță',
-            icon: 'barbell',
-            color: '#FF6B6B',
-            frequency: 'specific',
-            selectedDays: [1, 3, 5],
-            completedDates: [
-              getDateStr(new Date(Date.now() - 86400000 * 9)),
-              getDateStr(new Date(Date.now() - 86400000 * 7)),
-              getDateStr(new Date(Date.now() - 86400000 * 4)),
-              getDateStr(new Date(Date.now() - 86400000 * 2)),
-            ],
-            bestStreak: 5
-          },
-          {
-            id: '3',
-            name: '2L Hidratare',
-            icon: 'water',
-            color: '#45B7D1',
-            frequency: 'everyday',
-            selectedDays: [0, 1, 2, 3, 4, 5, 6],
-            completedDates: [
-              getDateStr(new Date(Date.now() - 86400000 * 5)),
-              getDateStr(new Date(Date.now() - 86400000 * 2)),
-              getDateStr(new Date(Date.now() - 86400000 * 1)),
-            ],
-            bestStreak: 3
-          }
-        ];
-        setHabits(demoHabits);
+    async function loadData() {
+      try {
+        const saved = await AsyncStorage.getItem(STORAGE_KEY);
+        const parsed = saved ? JSON.parse(saved) : null;
+        if (active) {
+          setData({
+            player: { ...DEFAULT_PLAYER, ...parsed?.player },
+            habits: parsed?.habits ?? (saved ? [] : createDemoHabits()),
+            darkMode: parsed?.darkMode ?? true,
+          });
+          setLoaded(true);
+        }
+      } catch (error) {
+        console.error(error);
+        if (active) setLoadError(true);
       }
-    } catch (e) {
-      console.error(e);
     }
-  };
 
-  const saveData = async () => {
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ habits, player, darkMode }));
-    } catch (e) {
-      console.error(e);
-    }
-  };
+    loadData();
+    return () => { active = false; };
+  }, [loadAttempt]);
 
+  useEffect(() => {
+    if (!loaded) return;
+    const snapshot = JSON.stringify(data);
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, snapshot);
+        setSaveError(false);
+      } catch (error) {
+        console.error(error);
+        setSaveError(true);
+      }
+    });
+  }, [data, loaded, saveAttempt]);
+
+  const setDarkMode = () => setData(prev => ({ ...prev, darkMode: !prev.darkMode }));
+
+  /** @param {(habits: Habit[]) => Habit[]} update */
+  const setHabits = (update) => setData(prev => ({ ...prev, habits: update(prev.habits) }));
+
+  /** @param {(player: Player) => Player} update */
+  const setPlayer = (update) => setData(prev => {
+    const nextPlayer = update(prev.player);
+    return nextPlayer === prev.player ? prev : { ...prev, player: nextPlayer };
+  });
+
+  /** @param {string} habitId */
   const toggleHabitToday = (habitId) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setHabits(prev => prev.map(h => {
-      if (h.id !== habitId) return h;
-      const isDone = h.completedDates.includes(todayStr);
-      let updatedDates;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setData(prev => {
+      const index = prev.habits.findIndex(habit => habit.id === habitId);
+      if (index < 0) return prev;
 
-      if (isDone) {
-        updatedDates = h.completedDates.filter(d => d !== todayStr);
-        updatePlayerXP(-20);
-      } else {
-        updatedDates = [...h.completedDates, todayStr];
-        updatePlayerXP(20);
-      }
+      const habit = prev.habits[index];
+      const isDone = habit.completedDates.includes(todayStr);
+      const earnedGold = isDone ? (habit.goldRewardDate === todayStr ? GOLD_PER_HABIT : 0) : GOLD_PER_HABIT;
+      if (isDone && prev.player.gold < earnedGold) return prev;
 
-      const updatedHabit = { ...h, completedDates: updatedDates };
+      const completedDates = isDone
+        ? habit.completedDates.filter(date => date !== todayStr)
+        : [...habit.completedDates, todayStr];
+      const updatedHabit = { ...habit, completedDates, goldRewardDate: isDone ? null : todayStr };
       const { bestStreak } = calculateStreaks(updatedHabit);
-      return { ...updatedHabit, bestStreak };
-    }));
-  };
-
-  const updatePlayerXP = (amount) => {
-    setPlayer(prev => {
-      let newXp = prev.xp + amount;
-      let newLevel = prev.level;
-      if (newXp >= 100) { newLevel += 1; newXp -= 100; }
-      else if (newXp < 0) {
-        if (newLevel > 1) { newLevel -= 1; newXp += 100; }
-        else { newXp = 0; }
-      }
-      return { ...prev, xp: newXp, level: newLevel };
+      const updatedHabits = [...prev.habits];
+      updatedHabits[index] = { ...updatedHabit, bestStreak };
+      return { ...prev, habits: updatedHabits, player: applyHabitReward(prev.player, isDone, earnedGold) };
     });
   };
 
-  // Aplică penalizarea de HP pentru zilele ratate (sau simulare pentru demo)
-  // Aplică penalizarea de HP; dacă ajunge la 0, declanșează Respawn (Soft Reset)
   const applyMissedPenalty = () => {
-    const dmg = calculateYesterdayDamage(habits) || 10;
+    const damage = calculateYesterdayDamage(habits) || 10;
+    if (player.hp <= damage) {
+      const message = 'You fainted! Lost 1 level and current XP. HP restored.';
+      if (typeof window !== 'undefined' && window.alert) window.alert(message);
+      else Alert.alert('Character fainted', message);
+    }
     setPlayer(prev => {
-      const nextHp = prev.hp - dmg;
-      if (nextHp <= 0) {
-        const msg = 'You fainted! Lost 1 Level and current XP. HP restored to 100.';
-        if (typeof window !== 'undefined' && window.alert) {
-          window.alert(msg);
-        } else {
-          Alert.alert('Character Fainted 💀', msg);
-        }
-        return {
-          ...prev,
-          hp: prev.maxHp,
-          xp: 0,
-          level: Math.max(1, prev.level - 1),
-        };
+      if (prev.hp <= damage) {
+        return { ...prev, hp: prev.maxHp, xp: 0, level: Math.max(1, prev.level - 1) };
       }
-      return { ...prev, hp: nextHp };
+      return { ...prev, hp: prev.hp - damage };
     });
   };
 
@@ -172,6 +149,7 @@ export default function App() {
     setFrequency('everyday'); setSelectedDays([1, 3, 5]); setModalVisible(true);
   };
 
+  /** @param {Habit} habit */
   const openEditModal = (habit) => {
     setEditingId(habit.id); setName(habit.name); setIcon(habit.icon); setColor(habit.color);
     setFrequency(habit.frequency); setSelectedDays(habit.selectedDays || [1, 3, 5]);
@@ -189,8 +167,10 @@ export default function App() {
     setModalVisible(false);
   };
 
+  /** @param {string} id */
   const deleteHabit = (id) => { setHabits(prev => prev.filter(h => h.id !== id)); setSelectedHabit(null); };
 
+  /** @param {number} dayIndex */
   const toggleWeekday = (dayIndex) => {
     setSelectedDays(prev => prev.includes(dayIndex) ? prev.filter(d => d !== dayIndex) : [...prev, dayIndex]);
   };
@@ -201,7 +181,26 @@ export default function App() {
     bg: darkMode ? '#121212' : '#F5F7FA', card: darkMode ? '#1E1E1E' : '#FFFFFF',
     text: darkMode ? '#FFFFFF' : '#1A1A1A', subtext: darkMode ? '#A0A0A0' : '#666666',
     border: darkMode ? '#333333' : '#E0E0E0',
+    gold: darkMode ? '#FFD36B' : '#805400',
   };
+
+  if (!loaded) {
+    return (
+      <SafeAreaView style={[styles.container, styles.loading, { backgroundColor: theme.bg }]}>
+        <Text style={{ color: theme.text }}>
+          {loadError ? 'Your progress could not be loaded.' : 'Loading your progress…'}
+        </Text>
+        {loadError && (
+          <TouchableOpacity accessibilityRole="button" onPress={() => {
+            setLoadError(false);
+            setLoadAttempt(attempt => attempt + 1);
+          }}>
+            <Text style={styles.retry}>Retry</Text>
+          </TouchableOpacity>
+        )}
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.bg }]}>
@@ -209,7 +208,16 @@ export default function App() {
 
       <RPGHeader player={player} darkMode={darkMode} setDarkMode={setDarkMode} theme={theme} />
 
-      <ScrollView style={styles.content}>
+      {saveError && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.saveError}
+          onPress={() => setSaveAttempt(attempt => attempt + 1)}
+        >
+          <Text style={{ color: '#FF9C81' }}>Progress could not be saved. Tap to retry.</Text>
+        </TouchableOpacity>
+      )}
+      <ScrollView key={activeTab} style={styles.content} keyboardShouldPersistTaps="handled">
         {activeTab === 'Today' && (
           <View>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>Due Today ({WEEKDAYS[todayDayIndex]})</Text>
@@ -218,14 +226,18 @@ export default function App() {
             ) : (
               dueTodayHabits.map(habit => {
                 const isDone = habit.completedDates.includes(todayStr);
+                const undoRequiresGold = isDone && habit.goldRewardDate === todayStr && player.gold < GOLD_PER_HABIT;
                 const { currentStreak } = calculateStreaks(habit);
                 return (
-                  <TouchableOpacity key={habit.id} style={[styles.habitCard, { backgroundColor: theme.card, borderLeftColor: habit.color }]} onPress={() => toggleHabitToday(habit.id)}>
+                  <TouchableOpacity key={habit.id} style={[styles.habitCard, { backgroundColor: theme.card, borderLeftColor: habit.color }]} accessibilityRole="checkbox" accessibilityState={{ checked: isDone, disabled: undoRequiresGold }} disabled={undoRequiresGold} onPress={() => toggleHabitToday(habit.id)}>
                     <View style={styles.habitLeft}>
                       <Ionicons name={habit.icon} size={24} color={habit.color} />
-                      <View style={{ marginLeft: 12 }}>
+                      <View style={{ marginLeft: 12, flexShrink: 1 }}>
                         <Text style={[styles.habitName, { color: theme.text, textDecorationLine: isDone ? 'line-through' : 'none' }]}>{habit.name}</Text>
-                        <Text style={{ color: theme.subtext, fontSize: 12 }}>🔥 Streak: {currentStreak} days</Text>
+                        <Text style={{ color: theme.subtext, fontSize: 12 }}>
+                          {undoRequiresGold ? 'Earn ' + (GOLD_PER_HABIT - player.gold) + ' more gold to undo' : 'Streak: ' + currentStreak + ' days'}
+                        </Text>
+                        {!isDone && <Text style={{ color: theme.gold, fontSize: 12 }}>+20 XP / +{GOLD_PER_HABIT} gold</Text>}
                       </View>
                     </View>
                     <Ionicons name={isDone ? 'checkbox' : 'square-outline'} size={28} color={isDone ? '#4ECDC4' : theme.subtext} />
@@ -252,7 +264,7 @@ export default function App() {
                 <TouchableOpacity key={habit.id} style={[styles.habitCard, { backgroundColor: theme.card, borderLeftColor: habit.color }]} onPress={() => setSelectedHabit(habit)}>
                   <View style={styles.habitLeft}>
                     <Ionicons name={habit.icon} size={24} color={habit.color} />
-                    <View style={{ marginLeft: 12 }}>
+                    <View style={{ marginLeft: 12, flexShrink: 1 }}>
                       <Text style={[styles.habitName, { color: theme.text }]}>{habit.name}</Text>
                       <Text style={{ color: theme.subtext, fontSize: 12 }}>{habit.frequency === 'everyday' ? 'Every day' : habit.selectedDays.map(d => WEEKDAYS[d]).join(', ')}</Text>
                     </View>
@@ -291,6 +303,19 @@ export default function App() {
               <Text style={{ color: '#FF6B6B', fontWeight: 'bold' }}>Test Missed-Day Penalty (-HP)</Text>
             </TouchableOpacity>
           </View>
+        )}
+
+        {activeTab === 'Shop' && (
+          <AvatarShop player={player} theme={theme} onBuy={id => setPlayer(prev => buyAvatar(prev, id))} />
+        )}
+
+        {activeTab === 'Character' && (
+          <CharacterPanel
+            player={player}
+            theme={theme}
+            onRename={name => setPlayer(prev => ({ ...prev, name }))}
+            onEquip={id => setPlayer(prev => equipAvatar(prev, id))}
+          />
         )}
       </ScrollView>
 
@@ -343,8 +368,8 @@ export default function App() {
       </Modal>
 
       <View style={[styles.bottomNav, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
-        {[{ name: 'Today', icon: 'today' }, { name: 'Habits', icon: 'list' }, { name: 'Stats', icon: 'stats-chart' }].map(tab => (
-          <TouchableOpacity key={tab.name} style={styles.navItem} onPress={() => setActiveTab(tab.name)}>
+        {TABS.map(tab => (
+          <TouchableOpacity key={tab.name} style={styles.navItem} accessibilityRole="tab" accessibilityLabel={tab.name} accessibilityState={{ selected: activeTab === tab.name }} onPress={() => router.setParams({ tab: tab.name.toLowerCase() })}>
             <Ionicons name={tab.icon} size={22} color={activeTab === tab.name ? '#4ECDC4' : theme.subtext} />
             <Text style={{ color: activeTab === tab.name ? '#4ECDC4' : theme.subtext, fontSize: 12, marginTop: 2 }}>{tab.name}</Text>
           </TouchableOpacity>
@@ -355,11 +380,15 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 }, content: { flex: 1, padding: 16 },
+  container: { flex: 1 },
+  loading: { alignItems: 'center', justifyContent: 'center', gap: 12 },
+  retry: { color: '#4ECDC4', padding: 12 },
+  saveError: { backgroundColor: '#482820', padding: 10, alignItems: 'center' },
+  content: { flex: 1, padding: 16 },
   sectionTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 12 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   habitCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 10, marginBottom: 10, borderLeftWidth: 5 },
-  habitLeft: { flexDirection: 'row', alignItems: 'center' }, habitName: { fontSize: 16, fontWeight: '600' },
+  habitLeft: { flex: 1, marginRight: 8, flexDirection: 'row', alignItems: 'center' }, habitName: { fontSize: 16, fontWeight: '600' },
   addBtn: { flexDirection: 'row', backgroundColor: '#4ECDC4', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
   statCard: { padding: 16, borderRadius: 10, marginBottom: 10 },
   damageBtn: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#FF6B6B', alignItems: 'center', marginTop: 10, marginBottom: 20 },

@@ -1,10 +1,14 @@
 import { getDateStr } from './constants';
 
+/** @typedef {import('../types').Habit} Habit */
+
+/** @param {Habit} habit @param {Date} dateObj */
 export const isHabitDueOnDate = (habit, dateObj) => {
   if (habit.frequency === 'everyday') return true;
   return (habit.selectedDays || []).includes(dateObj.getDay());
 };
 
+/** @param {Habit} habit */
 export const calculateStreaks = (habit) => {
   const { completedDates = [] } = habit;
   const completedSet = new Set(completedDates);
@@ -32,6 +36,7 @@ export const calculateStreaks = (habit) => {
 };
 
 // Calculează câte obiceiuri programate ieri au fost ratate (10 HP damage per obicei ratat)
+/** @param {Habit[]} habits */
 export const calculateYesterdayDamage = (habits) => {
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);

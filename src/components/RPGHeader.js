@@ -1,15 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Animated, Easing } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { getAvatar } from '../utils/character';
 
+/** @param {{ player: import('../types').Player, darkMode: boolean, setDarkMode: () => void, theme: import('../types').Theme }} props */
 export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
+  const avatar = getAvatar(player.avatarId);
   const hpPercent = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
   const xpPercent = Math.max(0, Math.min(100, player.xp));
 
   // Valori animate care rețin progresul curent
-  const hpAnim = useRef(new Animated.Value(hpPercent)).current;
-  const xpAnim = useRef(new Animated.Value(xpPercent)).current;
-  const levelScale = useRef(new Animated.Value(1)).current;
+  const [hpAnim] = useState(() => new Animated.Value(hpPercent));
+  const [xpAnim] = useState(() => new Animated.Value(xpPercent));
+  const [levelScale] = useState(() => new Animated.Value(1));
   const prevLevel = useRef(player.level);
 
   // Animație fluidă pentru bara de HP
@@ -20,7 +23,7 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
-  }, [hpPercent]);
+  }, [hpAnim, hpPercent]);
 
   // Animație fluidă pentru bara de XP
   useEffect(() => {
@@ -30,7 +33,7 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
-  }, [xpPercent]);
+  }, [xpAnim, xpPercent]);
 
   // Efect de "bounce" când crești în nivel
   useEffect(() => {
@@ -49,7 +52,7 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
       ]).start();
     }
     prevLevel.current = player.level;
-  }, [player.level]);
+  }, [levelScale, player.level]);
 
   // Convertim valorile numerice (0..100) în procente ('0%'..'100%')
   const hpWidth = hpAnim.interpolate({
@@ -66,13 +69,17 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
     <View style={[styles.rpgHeader, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
       <View style={styles.rpgTopRow}>
         <Animated.View style={[styles.avatarBox, { transform: [{ scale: levelScale }] }]}>
-          <Ionicons name="shield-half" size={32} color="#FFD700" />
-          <View style={{ marginLeft: 10 }}>
-            <Text style={[styles.levelText, { color: theme.text }]}>Lvl {player.level} Adventurer</Text>
-            <Text style={{ color: theme.subtext, fontSize: 12 }}>Offline-First RPG Tracker</Text>
+          <Ionicons name={avatar.icon} size={32} color={darkMode ? avatar.color : theme.gold} />
+          <View style={styles.avatarCopy}>
+            <Text style={[styles.levelText, { color: theme.text }]} numberOfLines={1}>{player.name}</Text>
+            <Text style={{ color: theme.subtext, fontSize: 12 }}>Level {player.level} / {avatar.name}</Text>
           </View>
         </Animated.View>
-        <TouchableOpacity onPress={() => setDarkMode(!darkMode)} style={styles.themeBtn}>
+        <View style={styles.gold}>
+          <Ionicons name="ellipse" size={12} color={theme.gold} />
+          <Text style={[styles.goldText, { color: theme.gold }]}>{player.gold} G</Text>
+        </View>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Toggle color theme" onPress={setDarkMode} style={styles.themeBtn}>
           <Ionicons name={darkMode ? 'sunny' : 'moon'} size={22} color={theme.text} />
         </TouchableOpacity>
       </View>
@@ -98,7 +105,10 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
 const styles = StyleSheet.create({
   rpgHeader: { padding: 16, borderBottomWidth: 1 },
   rpgTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  avatarBox: { flexDirection: 'row', alignItems: 'center' },
+  avatarBox: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  avatarCopy: { marginLeft: 10, flex: 1 },
+  gold: { flexDirection: 'row', gap: 5, alignItems: 'center', marginLeft: 8 },
+  goldText: { fontWeight: '700' },
   levelText: { fontSize: 18, fontWeight: 'bold' },
   themeBtn: { padding: 6 },
   barsContainer: { marginTop: 12 },
