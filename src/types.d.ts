@@ -13,6 +13,7 @@ export interface Habit {
   completedDates: string[];
   bestStreak: number;
   goldRewardDate?: string | null;
+  deadlineTime?: string | null;
 }
 
 export interface Player {
@@ -41,4 +42,7 @@ export interface Theme {
   subtext: string;
   border: string;
   gold: string;
+  danger: string;
+  accent?: string;
+  onAccent?: string;
 }

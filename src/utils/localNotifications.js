@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { formatTime, getReminderTimes } from './habitTiming';
+import { getReminderOccurrences } from './habitTiming';
 
 export const supportsLocalNotifications = Platform.OS === 'ios' || Platform.OS === 'android';
 
@@ -19,20 +19,24 @@ async function getNotifications() {
         shouldSetBadge: false,
       }),
     });
-    if (Platform.OS === 'android') {
-      await api.setNotificationChannelAsync(CHANNEL, {
-        name: 'Habits and milestones',
-        importance: api.AndroidImportance.HIGH,
-      });
-    }
     initialized = true;
   }
   return api;
 }
 
+/** @param {typeof import('expo-notifications')} api */
+async function ensureChannel(api) {
+  if (Platform.OS === 'android') {
+    await api.setNotificationChannelAsync(CHANNEL, {
+      name: 'Habits and milestones',
+      importance: api.AndroidImportance.HIGH,
+    });
+  }
+}
+
 /**
  * @param {typeof import('expo-notifications')} api
- * @param {Awaited<ReturnType<typeof api.getPermissionsAsync>>} permissions
+ * @param {import('expo-notifications').NotificationPermissionsStatus} permissions
  */
 function canNotify(api, permissions) {
   return permissions.granted ||
@@ -43,6 +47,7 @@ function canNotify(api, permissions) {
 export async function requestNotificationAccess() {
   if (!supportsLocalNotifications) return false;
   const api = await getNotifications();
+  await ensureChannel(api);
   const current = await api.getPermissionsAsync();
   if (canNotify(api, current)) return true;
   return current.canAskAgain && canNotify(api, await api.requestPermissionsAsync());
@@ -52,13 +57,8 @@ export async function requestNotificationAccess() {
 async function syncReminders(habits) {
   if (!supportsLocalNotifications) return /** @type {const} */ ('web');
   const api = await getNotifications();
-  const desired = habits.flatMap(habit => getReminderTimes(habit).map(time => ({
-    ...time,
-    key: JSON.stringify([habit.id, habit.name, habit.dueTime, time.hour, time.minute, time.weekday]),
-    title: habit.name,
-    body: 'Due by ' + formatTime(habit.dueTime ?? 0),
-  })));
   const allowed = canNotify(api, await api.getPermissionsAsync());
+  const desired = getReminderOccurrences(habits);
   const pending = new Map((allowed ? desired : []).map(reminder => [reminder.key, reminder]));
 
   for (const scheduled of await api.getAllScheduledNotificationsAsync()) {
@@ -68,14 +68,12 @@ async function syncReminders(habits) {
     await api.cancelScheduledNotificationAsync(scheduled.identifier);
   }
 
+  if (pending.size) await ensureChannel(api);
   for (const reminder of pending.values()) {
-    const { hour, minute, weekday } = reminder;
-    const time = { hour, minute, channelId: CHANNEL };
+    if (reminder.date <= Date.now()) continue;
     await api.scheduleNotificationAsync({
       content: { title: reminder.title, body: reminder.body, data: { source: REMINDER_SOURCE, key: reminder.key } },
-      trigger: weekday == null
-        ? { ...time, type: api.SchedulableTriggerInputTypes.DAILY }
-        : { ...time, type: api.SchedulableTriggerInputTypes.WEEKLY, weekday },
+      trigger: { type: api.SchedulableTriggerInputTypes.DATE, date: reminder.date, channelId: CHANNEL },
     });
   }
 
@@ -94,6 +92,7 @@ export async function notifyMilestone(title, body) {
   if (!supportsLocalNotifications) return;
   const api = await getNotifications();
   if (!canNotify(api, await api.getPermissionsAsync())) return;
+  await ensureChannel(api);
   await api.scheduleNotificationAsync({
     content: { title, body },
     trigger: { channelId: CHANNEL },

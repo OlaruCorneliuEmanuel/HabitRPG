@@ -4,6 +4,17 @@ import { getDateStr } from './constants';
 export function createDemoHabits() {
   return [
     {
+      id: 'breakfast',
+      name: 'Breakfast',
+      icon: 'cafe',
+      color: '#FFD36B',
+      frequency: 'everyday',
+      selectedDays: [0, 1, 2, 3, 4, 5, 6],
+      deadlineTime: '08:30',
+      completedDates: [],
+      bestStreak: 0,
+    },
+    {
       id: '1',
       name: '30m Coding / React Native',
       icon: 'code-slash',

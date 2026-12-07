@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet, Text, View, TouchableOpacity, ScrollView,
-  TextInput, Modal, StatusBar, Alert
+  TextInput, Modal, StatusBar, Alert, AppState, Linking
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -10,12 +10,15 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 
 import { STORAGE_KEY, WEEKDAYS, COLORS, ICONS, getDateStr } from './src/utils/constants';
-import { calculateStreaks, calculateYesterdayDamage } from './src/utils/streakHelper';
+import { calculateStreaks, calculateYesterdayDamage, isHabitDueOnDate } from './src/utils/streakHelper';
 import RPGHeader from './src/components/RPGHeader';
 import CalendarHeatmap from './src/components/CalendarHeatmap';
 import { AvatarShop, CharacterPanel } from './src/components/CharacterPanels';
 import { DEFAULT_PLAYER, GOLD_PER_HABIT, applyHabitReward, buyAvatar, equipAvatar } from './src/utils/character';
 import { createDemoHabits } from './src/utils/demoHabits';
+import HabitTimingFields, { HabitTimingBadge } from './src/components/HabitTimingFields';
+import { formatTime, parseDueTime } from './src/utils/habitTiming';
+import { reconcileReminders, requestNotificationAccess, supportsLocalNotifications } from './src/utils/localNotifications';
 
 /** @typedef {import('./src/types').Habit} Habit */
 /** @typedef {import('./src/types').Player} Player */
@@ -52,6 +55,10 @@ export default function App() {
   const [color, setColor] = useState(COLORS[0]);
   const [frequency, setFrequency] = useState(/** @type {Habit['frequency']} */ ('everyday'));
   const [selectedDays, setSelectedDays] = useState([1, 3, 5]);
+  const [deadlineTime, setDeadlineTime] = useState('');
+  const [deadlineError, setDeadlineError] = useState('');
+  const [reminderAttempt, setReminderAttempt] = useState(0);
+  const [reminderStatus, setReminderStatus] = useState(/** @type {'ready' | 'permission' | 'web' | 'error'} */ ('ready'));
 
   const todayStr = getDateStr();
   const todayDayIndex = new Date().getDay();
@@ -95,6 +102,39 @@ export default function App() {
     });
   }, [data, loaded, saveAttempt]);
 
+  useEffect(() => {
+    if (!loaded || !supportsLocalNotifications) return;
+    let active = true;
+
+    const sync = () => {
+      reconcileReminders(habits).then(status => {
+        if (active) setReminderStatus(status);
+      }).catch(error => {
+        console.error(error);
+        if (active) setReminderStatus('error');
+      });
+    };
+
+    sync();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') sync();
+    });
+    return () => {
+      active = false;
+      listener.remove();
+    };
+  }, [habits, loaded, reminderAttempt]);
+
+  const enableReminders = async () => {
+    try {
+      if (!await requestNotificationAccess()) await Linking.openSettings();
+      setReminderAttempt(attempt => attempt + 1);
+    } catch (error) {
+      console.error(error);
+      setReminderStatus('error');
+    }
+  };
+
   const setDarkMode = () => setData(prev => ({ ...prev, darkMode: !prev.darkMode }));
 
   /** @param {(habits: Habit[]) => Habit[]} update */
@@ -108,20 +148,23 @@ export default function App() {
 
   /** @param {string} habitId */
   const toggleHabitToday = (habitId) => {
+    const completionDate = new Date();
+    const completionDay = getDateStr(completionDate);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setData(prev => {
       const index = prev.habits.findIndex(habit => habit.id === habitId);
       if (index < 0) return prev;
 
       const habit = prev.habits[index];
-      const isDone = habit.completedDates.includes(todayStr);
-      const earnedGold = isDone ? (habit.goldRewardDate === todayStr ? GOLD_PER_HABIT : 0) : GOLD_PER_HABIT;
+      if (!isHabitDueOnDate(habit, completionDate)) return prev;
+      const isDone = habit.completedDates.includes(completionDay);
+      const earnedGold = isDone ? (habit.goldRewardDate === completionDay ? GOLD_PER_HABIT : 0) : GOLD_PER_HABIT;
       if (isDone && prev.player.gold < earnedGold) return prev;
 
       const completedDates = isDone
-        ? habit.completedDates.filter(date => date !== todayStr)
-        : [...habit.completedDates, todayStr];
-      const updatedHabit = { ...habit, completedDates, goldRewardDate: isDone ? null : todayStr };
+        ? habit.completedDates.filter(date => date !== completionDay)
+        : [...habit.completedDates, completionDay];
+      const updatedHabit = { ...habit, completedDates, goldRewardDate: isDone ? null : completionDay };
       const { bestStreak } = calculateStreaks(updatedHabit);
       const updatedHabits = [...prev.habits];
       updatedHabits[index] = { ...updatedHabit, bestStreak };
@@ -146,22 +189,34 @@ export default function App() {
 
   const openCreateModal = () => {
     setEditingId(null); setName(''); setIcon(ICONS[0]); setColor(COLORS[0]);
-    setFrequency('everyday'); setSelectedDays([1, 3, 5]); setModalVisible(true);
+    setFrequency('everyday'); setSelectedDays([1, 3, 5]);
+    setDeadlineTime(''); setDeadlineError(''); setModalVisible(true);
   };
 
   /** @param {Habit} habit */
   const openEditModal = (habit) => {
     setEditingId(habit.id); setName(habit.name); setIcon(habit.icon); setColor(habit.color);
     setFrequency(habit.frequency); setSelectedDays(habit.selectedDays || [1, 3, 5]);
+    setDeadlineTime(habit.deadlineTime ?? ''); setDeadlineError('');
     setSelectedHabit(null); setModalVisible(true);
   };
 
   const saveHabit = () => {
     if (!name.trim()) return Alert.alert('Eroare', 'Introdu un nume.');
+    const minutes = parseDueTime(deadlineTime);
+    if (deadlineTime.trim() && minutes == null) {
+      setDeadlineError('Enter a valid time between 00:00 and 23:59.');
+      return;
+    }
+
+    const fields = {
+      name, icon, color, frequency, selectedDays,
+      deadlineTime: minutes == null ? null : formatTime(minutes),
+    };
     if (editingId) {
-      setHabits(prev => prev.map(h => h.id === editingId ? { ...h, name, icon, color, frequency, selectedDays } : h));
+      setHabits(prev => prev.map(h => h.id === editingId ? { ...h, ...fields } : h));
     } else {
-      const newHabit = { id: Date.now().toString(), name, icon, color, frequency, selectedDays, completedDates: [], bestStreak: 0 };
+      const newHabit = { ...fields, id: Date.now().toString(), completedDates: [], bestStreak: 0 };
       setHabits(prev => [...prev, newHabit]);
     }
     setModalVisible(false);
@@ -182,6 +237,7 @@ export default function App() {
     text: darkMode ? '#FFFFFF' : '#1A1A1A', subtext: darkMode ? '#A0A0A0' : '#666666',
     border: darkMode ? '#333333' : '#E0E0E0',
     gold: darkMode ? '#FFD36B' : '#805400',
+    danger: darkMode ? '#FF9C81' : '#9A2E3A',
   };
 
   if (!loaded) {
@@ -217,6 +273,17 @@ export default function App() {
           <Text style={{ color: '#FF9C81' }}>Progress could not be saved. Tap to retry.</Text>
         </TouchableOpacity>
       )}
+      {(reminderStatus === 'permission' || reminderStatus === 'error') && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={[styles.reminderNotice, { backgroundColor: theme.card, borderBottomColor: theme.border }]}
+          onPress={reminderStatus === 'permission' ? enableReminders : () => setReminderAttempt(attempt => attempt + 1)}
+        >
+          <Text style={{ color: theme.text }}>
+            {reminderStatus === 'permission' ? 'Enable habit reminders' : 'Could not schedule reminders. Tap to retry.'}
+          </Text>
+        </TouchableOpacity>
+      )}
       <ScrollView key={activeTab} style={styles.content} keyboardShouldPersistTaps="handled">
         {activeTab === 'Today' && (
           <View>
@@ -237,6 +304,7 @@ export default function App() {
                         <Text style={{ color: theme.subtext, fontSize: 12 }}>
                           {undoRequiresGold ? 'Earn ' + (GOLD_PER_HABIT - player.gold) + ' more gold to undo' : 'Streak: ' + currentStreak + ' days'}
                         </Text>
+                        <HabitTimingBadge deadlineTime={habit.deadlineTime} theme={theme} />
                         {!isDone && <Text style={{ color: theme.gold, fontSize: 12 }}>+20 XP / +{GOLD_PER_HABIT} gold</Text>}
                       </View>
                     </View>
@@ -252,7 +320,7 @@ export default function App() {
           <View>
             <View style={styles.rowBetween}>
               <Text style={[styles.sectionTitle, { color: theme.text }]}>All Habits</Text>
-              <TouchableOpacity style={styles.addBtn} onPress={openCreateModal}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="New habit" style={styles.addBtn} onPress={openCreateModal}>
                 <Ionicons name="add" size={20} color="#FFF" />
                 <Text style={{ color: '#FFF', fontWeight: 'bold', marginLeft: 4 }}>New</Text>
               </TouchableOpacity>
@@ -267,6 +335,7 @@ export default function App() {
                     <View style={{ marginLeft: 12, flexShrink: 1 }}>
                       <Text style={[styles.habitName, { color: theme.text }]}>{habit.name}</Text>
                       <Text style={{ color: theme.subtext, fontSize: 12 }}>{habit.frequency === 'everyday' ? 'Every day' : habit.selectedDays.map(d => WEEKDAYS[d]).join(', ')}</Text>
+                      <HabitTimingBadge deadlineTime={habit.deadlineTime} theme={theme} />
                     </View>
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
@@ -319,11 +388,21 @@ export default function App() {
         )}
       </ScrollView>
 
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalBox, { backgroundColor: theme.card }]}>
+          <ScrollView style={[styles.editor, { backgroundColor: theme.card }]} contentContainerStyle={styles.modalBox} keyboardShouldPersistTaps="handled">
             <Text style={[styles.sectionTitle, { color: theme.text }]}>{editingId ? 'Edit Habit' : 'Create Habit'}</Text>
             <TextInput placeholder="Habit name" placeholderTextColor={theme.subtext} value={name} onChangeText={setName} style={[styles.input, { color: theme.text, borderColor: theme.border }]} />
+            <HabitTimingFields
+              theme={theme}
+              deadlineTime={deadlineTime}
+              onDeadlineChange={value => {
+                setDeadlineTime(value);
+                if (deadlineError) setDeadlineError('');
+              }}
+              error={deadlineError}
+              supportsReminders={supportsLocalNotifications}
+            />
             <Text style={[styles.label, { color: theme.subtext }]}>Color</Text>
             <View style={styles.selectorRow}>{COLORS.map(c => <TouchableOpacity key={c} onPress={() => setColor(c)} style={[styles.colorCircle, { backgroundColor: c, borderWidth: color === c ? 3 : 0, borderColor: theme.text }]} />)}</View>
             <Text style={[styles.label, { color: theme.subtext }]}>Icon</Text>
@@ -343,13 +422,13 @@ export default function App() {
             )}
             <View style={[styles.rowBetween, { marginTop: 20 }]}>
               <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.cancelBtn}><Text style={{ color: theme.subtext }}>Cancel</Text></TouchableOpacity>
-              <TouchableOpacity onPress={saveHabit} style={styles.saveBtn}><Text style={{ color: '#FFF', fontWeight: 'bold' }}>Save</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save habit" onPress={saveHabit} style={styles.saveBtn}><Text style={{ color: '#FFF', fontWeight: 'bold' }}>Save</Text></TouchableOpacity>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
-      <Modal visible={!!selectedHabit} animationType="fade" transparent>
+      <Modal visible={!!selectedHabit} animationType="fade" transparent onRequestClose={() => setSelectedHabit(null)}>
         <View style={styles.modalOverlay}>
           {selectedHabit && (
             <View style={[styles.modalBox, { backgroundColor: theme.card }]}>
@@ -359,7 +438,7 @@ export default function App() {
               {selectedHabit.completedDates.length === 0 ? <Text style={{ color: theme.subtext }}>No completions yet.</Text> : selectedHabit.completedDates.map(d => <Text key={d} style={{ color: '#4ECDC4', marginVertical: 2 }}>✔ {d}</Text>)}
               <View style={[styles.rowBetween, { marginTop: 24 }]}>
                 <TouchableOpacity onPress={() => deleteHabit(selectedHabit.id)}><Text style={{ color: '#FF6B6B', fontWeight: 'bold' }}>Delete</Text></TouchableOpacity>
-                <TouchableOpacity onPress={() => openEditModal(selectedHabit)}><Text style={{ color: '#45B7D1', fontWeight: 'bold' }}>Edit</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" onPress={() => openEditModal(selectedHabit)}><Text style={{ color: '#45B7D1', fontWeight: 'bold' }}>Edit</Text></TouchableOpacity>
                 <TouchableOpacity onPress={() => setSelectedHabit(null)}><Text style={{ color: theme.text }}>Close</Text></TouchableOpacity>
               </View>
             </View>
@@ -394,6 +473,8 @@ const styles = StyleSheet.create({
   damageBtn: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#FF6B6B', alignItems: 'center', marginTop: 10, marginBottom: 20 },
   bottomNav: { flexDirection: 'row', height: 60, borderTopWidth: 1 }, navItem: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 20 },
+  reminderNotice: { padding: 12, borderBottomWidth: 1, alignItems: 'center' },
+  editor: { flexGrow: 0, borderRadius: 12 },
   modalBox: { borderRadius: 12, padding: 20 }, input: { borderWidth: 1, borderRadius: 8, padding: 10, marginBottom: 12 },
   label: { fontSize: 13, fontWeight: '600', marginTop: 8, marginBottom: 6 },
   selectorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
