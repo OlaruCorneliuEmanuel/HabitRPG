@@ -69,7 +69,7 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
     <View style={[styles.rpgHeader, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
       <View style={styles.rpgTopRow}>
         <Animated.View style={[styles.avatarBox, { transform: [{ scale: levelScale }] }]}>
-          <Ionicons name={avatar.icon} size={32} color={darkMode ? avatar.color : theme.gold} />
+          <Ionicons name={avatar.icon} size={32} color={theme.accent} />
           <View style={styles.avatarCopy}>
             <Text style={[styles.levelText, { color: theme.text }]} numberOfLines={1}>{player.name}</Text>
             <Text style={{ color: theme.subtext, fontSize: 12 }}>Level {player.level} / {avatar.name}</Text>
@@ -87,14 +87,14 @@ export default function RPGHeader({ player, darkMode, setDarkMode, theme }) {
       <View style={styles.barsContainer}>
         <View style={styles.barRow}>
           <Text style={[styles.barLabel, { color: '#FF6B6B' }]}>HP {player.hp}/{player.maxHp}</Text>
-          <View style={styles.barBg}>
+          <View style={[styles.barBg, { backgroundColor: theme.border }]}>
             <Animated.View style={[styles.barFill, { width: hpWidth, backgroundColor: '#FF6B6B' }]} />
           </View>
         </View>
         <View style={styles.barRow}>
-          <Text style={[styles.barLabel, { color: '#4ECDC4' }]}>XP {player.xp}/100</Text>
-          <View style={styles.barBg}>
-            <Animated.View style={[styles.barFill, { width: xpWidth, backgroundColor: '#4ECDC4' }]} />
+          <Text style={[styles.barLabel, { color: theme.accent }]}>XP {player.xp}/100</Text>
+          <View style={[styles.barBg, { backgroundColor: theme.border }]}>
+            <Animated.View style={[styles.barFill, { width: xpWidth, backgroundColor: theme.accent }]} />
           </View>
         </View>
       </View>
@@ -114,6 +114,6 @@ const styles = StyleSheet.create({
   barsContainer: { marginTop: 12 },
   barRow: { flexDirection: 'row', alignItems: 'center', marginVertical: 4 },
   barLabel: { width: 85, fontSize: 12, fontWeight: 'bold' },
-  barBg: { flex: 1, height: 8, backgroundColor: '#333', borderRadius: 4, overflow: 'hidden' },
+  barBg: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },
   barFill: { height: '100%' },
 });

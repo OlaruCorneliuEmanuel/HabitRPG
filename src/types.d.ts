@@ -43,6 +43,6 @@ export interface Theme {
   border: string;
   gold: string;
   danger: string;
-  accent?: string;
-  onAccent?: string;
+  accent: string;
+  onAccent: string;
 }

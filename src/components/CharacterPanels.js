@@ -30,9 +30,9 @@ function AvatarRow({ avatar, theme, action, detail, onPress, disabled }) {
         accessibilityLabel={action + ' ' + avatar.name}
         disabled={disabled}
         onPress={onPress}
-        style={[styles.action, disabled && { backgroundColor: theme.bg }]}
+        style={[styles.action, { backgroundColor: disabled ? theme.bg : theme.accent }]}
       >
-        <Text style={{ color: disabled ? theme.subtext : '#102A23', fontWeight: '700' }}>{action}</Text>
+        <Text style={{ color: disabled ? theme.subtext : theme.onAccent, fontWeight: '700' }}>{action}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -105,9 +105,9 @@ export function CharacterPanel({ player, theme, onRename, onEquip }) {
           accessibilityRole="button"
           disabled={!canSave}
           onPress={save}
-          style={[styles.action, !canSave && { backgroundColor: theme.card }]}
+          style={[styles.action, { backgroundColor: canSave ? theme.accent : theme.card }]}
         >
-          <Text style={{ color: canSave ? '#102A23' : theme.subtext, fontWeight: '700' }}>Save</Text>
+          <Text style={{ color: canSave ? theme.onAccent : theme.subtext, fontWeight: '700' }}>Save</Text>
         </TouchableOpacity>
       </View>
       <Text style={[styles.label, { color: theme.text }]}>Unlocked avatars</Text>
@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   largeIcon: { width: 62, height: 62, borderRadius: 16 },
   rowCopy: { flex: 1 },
   secondary: { fontSize: 12, marginTop: 3 },
-  action: { minHeight: 44, paddingHorizontal: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: '#4ECDC4' },
+  action: { minHeight: 44, paddingHorizontal: 12, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
   label: { fontSize: 14, fontWeight: '700', marginTop: 20, marginBottom: 8 },
   form: { flexDirection: 'row', gap: 8 },
   input: { flex: 1, minHeight: 44, paddingHorizontal: 12, fontSize: 16, borderRadius: 8, borderWidth: 1 },

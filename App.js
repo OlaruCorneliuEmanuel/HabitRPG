@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet, Text, View, TouchableOpacity, ScrollView,
   TextInput, Modal, StatusBar, Alert, AppState, Linking
@@ -16,6 +16,7 @@ import CalendarHeatmap from './src/components/CalendarHeatmap';
 import { AvatarShop, CharacterPanel } from './src/components/CharacterPanels';
 import { DEFAULT_PLAYER, GOLD_PER_HABIT, applyHabitReward, buyAvatar, equipAvatar } from './src/utils/character';
 import { createDemoHabits } from './src/utils/demoHabits';
+import { getAvatarTheme } from './src/utils/avatarTheme';
 import HabitTimingFields, { HabitTimingBadge } from './src/components/HabitTimingFields';
 import { formatTime, parseDueTime } from './src/utils/habitTiming';
 import { reconcileReminders, requestNotificationAccess, supportsLocalNotifications } from './src/utils/localNotifications';
@@ -25,6 +26,8 @@ import { reconcileReminders, requestNotificationAccess, supportsLocalNotificatio
 
 /** @type {{ player: Player, habits: Habit[], darkMode: boolean }} */
 const INITIAL_DATA = { player: DEFAULT_PLAYER, habits: [], darkMode: true };
+const STARTING_PLAYER = { ...DEFAULT_PLAYER, level: 12, xp: 80, gold: 50 };
+let saveQueue = Promise.resolve();
 
 const TABS = /** @type {const} */ ([
   { name: 'Today', icon: 'today' },
@@ -35,15 +38,22 @@ const TABS = /** @type {const} */ ([
 ]);
 
 export default function App() {
+  const { demo } = useLocalSearchParams();
+  const demoMode = demo === '1';
+  return <HabitRPG key={demoMode ? 'demo' : 'regular'} demoMode={demoMode} />;
+}
+
+/** @param {{ demoMode: boolean }} props */
+function HabitRPG({ demoMode }) {
   const { tab } = useLocalSearchParams();
   const activeTab = TABS.find(item => item.name.toLowerCase() === tab)?.name ?? 'Today';
+  const storageKey = demoMode ? STORAGE_KEY + '_demo' : STORAGE_KEY;
   const [data, setData] = useState(INITIAL_DATA);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveAttempt, setSaveAttempt] = useState(0);
-  const saveQueue = useRef(Promise.resolve());
   const { player, habits, darkMode } = data;
 
   const [modalVisible, setModalVisible] = useState(false);
@@ -68,11 +78,12 @@ export default function App() {
 
     async function loadData() {
       try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
+        await saveQueue;
+        const saved = await AsyncStorage.getItem(storageKey);
         const parsed = saved ? JSON.parse(saved) : null;
         if (active) {
           setData({
-            player: { ...DEFAULT_PLAYER, ...parsed?.player },
+            player: parsed ? { ...DEFAULT_PLAYER, ...parsed.player } : STARTING_PLAYER,
             habits: parsed?.habits ?? (saved ? [] : createDemoHabits()),
             darkMode: parsed?.darkMode ?? true,
           });
@@ -86,24 +97,24 @@ export default function App() {
 
     loadData();
     return () => { active = false; };
-  }, [loadAttempt]);
+  }, [loadAttempt, storageKey]);
 
   useEffect(() => {
     if (!loaded) return;
     const snapshot = JSON.stringify(data);
-    saveQueue.current = saveQueue.current.then(async () => {
+    saveQueue = saveQueue.then(async () => {
       try {
-        await AsyncStorage.setItem(STORAGE_KEY, snapshot);
+        await AsyncStorage.setItem(storageKey, snapshot);
         setSaveError(false);
       } catch (error) {
         console.error(error);
         setSaveError(true);
       }
     });
-  }, [data, loaded, saveAttempt]);
+  }, [data, loaded, saveAttempt, storageKey]);
 
   useEffect(() => {
-    if (!loaded || !supportsLocalNotifications) return;
+    if (!loaded || demoMode || !supportsLocalNotifications) return;
     let active = true;
 
     const sync = () => {
@@ -123,7 +134,7 @@ export default function App() {
       active = false;
       listener.remove();
     };
-  }, [habits, loaded, reminderAttempt]);
+  }, [demoMode, habits, loaded, reminderAttempt]);
 
   const enableReminders = async () => {
     try {
@@ -232,13 +243,7 @@ export default function App() {
 
   const dueTodayHabits = habits.filter(h => h.frequency === 'everyday' || (h.selectedDays && h.selectedDays.includes(todayDayIndex)));
 
-  const theme = {
-    bg: darkMode ? '#121212' : '#F5F7FA', card: darkMode ? '#1E1E1E' : '#FFFFFF',
-    text: darkMode ? '#FFFFFF' : '#1A1A1A', subtext: darkMode ? '#A0A0A0' : '#666666',
-    border: darkMode ? '#333333' : '#E0E0E0',
-    gold: darkMode ? '#FFD36B' : '#805400',
-    danger: darkMode ? '#FF9C81' : '#9A2E3A',
-  };
+  const theme = getAvatarTheme(player.avatarId, darkMode);
 
   if (!loaded) {
     return (
@@ -251,7 +256,7 @@ export default function App() {
             setLoadError(false);
             setLoadAttempt(attempt => attempt + 1);
           }}>
-            <Text style={styles.retry}>Retry</Text>
+            <Text style={[styles.retry, { color: theme.accent }] }>Retry</Text>
           </TouchableOpacity>
         )}
       </SafeAreaView>
@@ -308,7 +313,7 @@ export default function App() {
                         {!isDone && <Text style={{ color: theme.gold, fontSize: 12 }}>+20 XP / +{GOLD_PER_HABIT} gold</Text>}
                       </View>
                     </View>
-                    <Ionicons name={isDone ? 'checkbox' : 'square-outline'} size={28} color={isDone ? '#4ECDC4' : theme.subtext} />
+                    <Ionicons name={isDone ? 'checkbox' : 'square-outline'} size={28} color={isDone ? theme.accent : theme.subtext} />
                   </TouchableOpacity>
                 );
               })
@@ -320,9 +325,9 @@ export default function App() {
           <View>
             <View style={styles.rowBetween}>
               <Text style={[styles.sectionTitle, { color: theme.text }]}>All Habits</Text>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="New habit" style={styles.addBtn} onPress={openCreateModal}>
-                <Ionicons name="add" size={20} color="#FFF" />
-                <Text style={{ color: '#FFF', fontWeight: 'bold', marginLeft: 4 }}>New</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="New habit" style={[styles.addBtn, { backgroundColor: theme.accent }]} onPress={openCreateModal}>
+                <Ionicons name="add" size={20} color={theme.onAccent} />
+                <Text style={{ color: theme.onAccent, fontWeight: 'bold', marginLeft: 4 }}>New</Text>
               </TouchableOpacity>
             </View>
 
@@ -409,20 +414,20 @@ export default function App() {
             <View style={styles.selectorRow}>{ICONS.map(ic => <TouchableOpacity key={ic} onPress={() => setIcon(ic)} style={[styles.iconBox, { backgroundColor: icon === ic ? color : 'transparent' }]}><Ionicons name={ic} size={20} color={icon === ic ? '#FFF' : theme.text} /></TouchableOpacity>)}</View>
             <Text style={[styles.label, { color: theme.subtext }]}>Frequency</Text>
             <View style={styles.selectorRow}>
-              <TouchableOpacity style={[styles.freqBtn, frequency === 'everyday' && { backgroundColor: '#4ECDC4' }]} onPress={() => setFrequency('everyday')}><Text style={{ color: frequency === 'everyday' ? '#FFF' : theme.text }}>Every Day</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.freqBtn, frequency === 'specific' && { backgroundColor: '#4ECDC4' }]} onPress={() => setFrequency('specific')}><Text style={{ color: frequency === 'specific' ? '#FFF' : theme.text }}>Specific Days</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.freqBtn, frequency === 'everyday' && { backgroundColor: theme.accent }]} onPress={() => setFrequency('everyday')}><Text style={{ color: frequency === 'everyday' ? theme.onAccent : theme.text }}>Every Day</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.freqBtn, frequency === 'specific' && { backgroundColor: theme.accent }]} onPress={() => setFrequency('specific')}><Text style={{ color: frequency === 'specific' ? theme.onAccent : theme.text }}>Specific Days</Text></TouchableOpacity>
             </View>
             {frequency === 'specific' && (
               <View style={styles.selectorRow}>
                 {WEEKDAYS.map((day, idx) => {
                   const active = selectedDays.includes(idx);
-                  return <TouchableOpacity key={day} onPress={() => toggleWeekday(idx)} style={[styles.dayBtn, active && { backgroundColor: color }]}><Text style={{ color: active ? '#FFF' : theme.text, fontSize: 12 }}>{day}</Text></TouchableOpacity>;
+                  return <TouchableOpacity key={day} onPress={() => toggleWeekday(idx)} style={[styles.dayBtn, active && { backgroundColor: theme.accent }]}><Text style={{ color: active ? theme.onAccent : theme.text, fontSize: 12 }}>{day}</Text></TouchableOpacity>;
                 })}
               </View>
             )}
             <View style={[styles.rowBetween, { marginTop: 20 }]}>
               <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.cancelBtn}><Text style={{ color: theme.subtext }}>Cancel</Text></TouchableOpacity>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save habit" onPress={saveHabit} style={styles.saveBtn}><Text style={{ color: '#FFF', fontWeight: 'bold' }}>Save</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Save habit" onPress={saveHabit} style={[styles.saveBtn, { backgroundColor: theme.accent }]}><Text style={{ color: theme.onAccent, fontWeight: 'bold' }}>Save</Text></TouchableOpacity>
             </View>
           </ScrollView>
         </View>
@@ -435,7 +440,7 @@ export default function App() {
               <Text style={[styles.sectionTitle, { color: theme.text }]}>{selectedHabit.name}</Text>
               <Text style={{ color: theme.subtext, marginBottom: 12 }}>Streak: {calculateStreaks(selectedHabit).currentStreak} | Best: {calculateStreaks(selectedHabit).bestStreak}</Text>
               <Text style={[styles.label, { color: theme.text }]}>History:</Text>
-              {selectedHabit.completedDates.length === 0 ? <Text style={{ color: theme.subtext }}>No completions yet.</Text> : selectedHabit.completedDates.map(d => <Text key={d} style={{ color: '#4ECDC4', marginVertical: 2 }}>✔ {d}</Text>)}
+              {selectedHabit.completedDates.length === 0 ? <Text style={{ color: theme.subtext }}>No completions yet.</Text> : selectedHabit.completedDates.map(d => <Text key={d} style={{ color: theme.accent, marginVertical: 2 }}>✔ {d}</Text>)}
               <View style={[styles.rowBetween, { marginTop: 24 }]}>
                 <TouchableOpacity onPress={() => deleteHabit(selectedHabit.id)}><Text style={{ color: '#FF6B6B', fontWeight: 'bold' }}>Delete</Text></TouchableOpacity>
                 <TouchableOpacity accessibilityRole="button" onPress={() => openEditModal(selectedHabit)}><Text style={{ color: '#45B7D1', fontWeight: 'bold' }}>Edit</Text></TouchableOpacity>
@@ -449,8 +454,8 @@ export default function App() {
       <View style={[styles.bottomNav, { backgroundColor: theme.card, borderTopColor: theme.border }]}>
         {TABS.map(tab => (
           <TouchableOpacity key={tab.name} style={styles.navItem} accessibilityRole="tab" accessibilityLabel={tab.name} accessibilityState={{ selected: activeTab === tab.name }} onPress={() => router.setParams({ tab: tab.name.toLowerCase() })}>
-            <Ionicons name={tab.icon} size={22} color={activeTab === tab.name ? '#4ECDC4' : theme.subtext} />
-            <Text style={{ color: activeTab === tab.name ? '#4ECDC4' : theme.subtext, fontSize: 12, marginTop: 2 }}>{tab.name}</Text>
+            <Ionicons name={tab.icon} size={22} color={activeTab === tab.name ? theme.accent : theme.subtext} />
+            <Text style={{ color: activeTab === tab.name ? theme.accent : theme.subtext, fontSize: 12, marginTop: 2 }}>{tab.name}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -461,14 +466,14 @@ export default function App() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   loading: { alignItems: 'center', justifyContent: 'center', gap: 12 },
-  retry: { color: '#4ECDC4', padding: 12 },
+  retry: { padding: 12 },
   saveError: { backgroundColor: '#482820', padding: 10, alignItems: 'center' },
   content: { flex: 1, padding: 16 },
   sectionTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 12 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   habitCard: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 10, marginBottom: 10, borderLeftWidth: 5 },
   habitLeft: { flex: 1, marginRight: 8, flexDirection: 'row', alignItems: 'center' }, habitName: { fontSize: 16, fontWeight: '600' },
-  addBtn: { flexDirection: 'row', backgroundColor: '#4ECDC4', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  addBtn: { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
   statCard: { padding: 16, borderRadius: 10, marginBottom: 10 },
   damageBtn: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#FF6B6B', alignItems: 'center', marginTop: 10, marginBottom: 20 },
   bottomNav: { flexDirection: 'row', height: 60, borderTopWidth: 1 }, navItem: { flex: 1, justifyContent: 'center', alignItems: 'center' },
@@ -481,5 +486,5 @@ const styles = StyleSheet.create({
   colorCircle: { width: 28, height: 28, borderRadius: 14 }, iconBox: { padding: 8, borderRadius: 8 },
   freqBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: '#555' },
   dayBtn: { padding: 8, borderRadius: 6, borderWidth: 1, borderColor: '#555' },
-  cancelBtn: { padding: 10 }, saveBtn: { backgroundColor: '#4ECDC4', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 }
+  cancelBtn: { padding: 10 }, saveBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 }
 });
